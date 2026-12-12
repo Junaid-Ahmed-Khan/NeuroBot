@@ -41,6 +41,7 @@ from memory import MAX_CONTEXT_MESSAGES, restore_messages, trim_history
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 logger = logging.getLogger("neurobot")
+DATA_DIR = Path(os.getenv("NEUROBOT_DATA_DIR")).expanduser() if os.getenv("NEUROBOT_DATA_DIR") else None
 
 API_KEY = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or ""
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -58,8 +59,8 @@ CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))
 TOP_K = 8
 MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "0.20"))
 WIKI_API = "https://en.wikipedia.org/w/api.php"
-DOCS_DIR = BASE_DIR / "docs"
-INDEX_DIR = BASE_DIR / "faiss_index"
+DOCS_DIR = DATA_DIR / "docs" if DATA_DIR else BASE_DIR / "docs"
+INDEX_DIR = DATA_DIR / "faiss_index" if DATA_DIR else BASE_DIR / "faiss_index"
 UPLOAD_LOCK = threading.Lock()
 MEMORY = MemorySaver()
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}

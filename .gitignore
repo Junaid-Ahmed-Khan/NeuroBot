@@ -1,2 +1,7 @@
 env
 .env
+
+# Runtime data: local database, uploaded documents, and generated vector indexes.
+backend/data/
+backend/docs/
+backend/faiss_index/

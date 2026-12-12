@@ -1,4 +1,4 @@
-"""NeuroBot's Megabot-style FastAPI + LangGraph backend."""
+"""NeuroBot's FastAPI + LangGraph backend."""
 from __future__ import annotations
 
 import json
@@ -19,13 +19,12 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from langchain_community.vectorstores import FAISS
+from fastapi.staticfiles import StaticFiles
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
@@ -93,13 +92,16 @@ an exact number of lines. Use Markdown when useful."""
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if os.getenv("VERCEL") and not database.DATABASE_URL:
+        raise RuntimeError("Set DATABASE_URL to a Neon PostgreSQL connection string in Vercel")
     if not SECRET or len(SECRET) < 32:
-        raise RuntimeError("Set SECRET_KEY (or JWT_SECRET) to at least 32 characters in backend/.env")
+        raise RuntimeError("Set SECRET_KEY (or JWT_SECRET) to at least 32 characters in the environment")
     if not API_KEY:
-        raise RuntimeError("Set GOOGLE_API_KEY in backend/.env")
+        raise RuntimeError("Set GOOGLE_API_KEY in the environment")
     init_db()
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    app.state.vectorstore = load_vectorstore()
+    if not database.DATABASE_URL:
+        DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    app.state.vectorstore = None if database.DATABASE_URL else load_vectorstore()
     app.state.graph = build_graph(app.state.vectorstore)
     app.state.streaming_graph = build_graph(app.state.vectorstore, stream_tokens=True)
     logger.info("NeuroBot Megabot-style backend ready; indexed documents=%s", vector_count(app.state.vectorstore))
@@ -116,8 +118,9 @@ app.add_middleware(
 app.include_router(auth.router)
 
 
-def get_embeddings() -> HuggingFaceEmbeddings:
+def get_embeddings():
     if not hasattr(app.state, "embeddings"):
+        from langchain_huggingface import HuggingFaceEmbeddings
         app.state.embeddings = HuggingFaceEmbeddings(
             model_name=EMBEDDING_MODEL,
             encode_kwargs={"normalize_embeddings": True},
@@ -125,7 +128,7 @@ def get_embeddings() -> HuggingFaceEmbeddings:
     return app.state.embeddings
 
 
-def vector_count(store: FAISS | None) -> int:
+def vector_count(store) -> int:
     if store is None:
         return 0
     try:
@@ -134,7 +137,8 @@ def vector_count(store: FAISS | None) -> int:
         return 0
 
 
-def load_vectorstore() -> FAISS | None:
+def load_vectorstore():
+    from langchain_community.vectorstores import FAISS
     if (INDEX_DIR / "index.faiss").exists():
         return FAISS.load_local(
             str(INDEX_DIR), get_embeddings(), allow_dangerous_deserialization=True
@@ -209,7 +213,30 @@ def extract_upload(filename: str, raw: bytes) -> list[Document]:
     return chunks
 
 
-def build_rag_tool(store: FAISS | None):
+def build_rag_tool(store):
+    if database.DATABASE_URL:
+        @tool("search_uploaded_documents")
+        def search_hosted_documents(query: str, config: RunnableConfig) -> str:
+            """Search the authenticated user's uploaded document text."""
+            user_id = config.get("configurable", {}).get("user_id")
+            if not user_id:
+                return json.dumps({"kind": "documents", "citations": [], "evidence": "No documents are available."})
+            rows = database.search_document_chunks(int(user_id), query, limit=TOP_K)
+            citations, seen, evidence = [], set(), []
+            for index, row in enumerate(rows, 1):
+                title = Path(row["filename"]).name
+                page = row["page"]
+                label = f"{title}, page {page}" if page is not None else title
+                evidence.append(f"[{index}] Source: {label}\n{row['content']}")
+                if (title, page) not in seen:
+                    seen.add((title, page))
+                    citations.append({"title": title, "page": page})
+            return json.dumps({
+                "kind": "documents", "citations": citations,
+                "evidence": "\n\n---\n\n".join(evidence) if evidence else "No sufficiently relevant information was found in the uploaded documents.",
+            })
+        return search_hosted_documents
+
     docs = list(getattr(getattr(store, "docstore", None), "_dict", {}).values())
 
     def tokenize(value: str) -> list[str]:
@@ -313,7 +340,7 @@ def build_wikipedia_tool():
     return search_wikipedia
 
 
-def build_graph(store: FAISS | None, stream_tokens: bool = False):
+def build_graph(store, stream_tokens: bool = False):
     llm = ChatGoogleGenerativeAI(model=GEMINI_MODEL, google_api_key=API_KEY, temperature=0.2, max_retries=3)
     rag_tool = build_rag_tool(store)
     wikipedia_tool = build_wikipedia_tool()
@@ -350,7 +377,7 @@ def build_graph(store: FAISS | None, stream_tokens: bool = False):
     # The streaming graph rebuilds bounded history from SQLite for each request.
     # Leaving a checkpoint behind after a browser disconnect can otherwise make a
     # later message resume an abandoned generation and return stale output.
-    return graph.compile(checkpointer=None if stream_tokens else MEMORY)
+    return graph.compile(checkpointer=None if stream_tokens or database.DATABASE_URL else MEMORY)
 
 
 def _content_text(content) -> str:
@@ -444,9 +471,10 @@ def _run_chat(payload: ChatRequest, user: dict, db) -> dict:
     config = {"configurable": {
         "thread_id": f"{user['id']}:{conversation['id']}",
         "allow_web_search": payload.allow_web_search,
+        "user_id": user["id"],
     }}
-    snapshot = app.state.graph.get_state(config)
-    current_messages = (snapshot.values or {}).get("messages", [])
+    snapshot = None if database.DATABASE_URL else app.state.graph.get_state(config)
+    current_messages = (snapshot.values or {}).get("messages", []) if snapshot else []
     new_messages: list[BaseMessage]
     if current_messages:
         previous_message_count = len(current_messages)
@@ -510,6 +538,7 @@ async def askbot_stream(payload: ChatRequest, user: CurrentUser):
         config = {"configurable": {
             "thread_id": f"{user['id']}:{conversation['id']}:{uuid.uuid4().hex}",
             "allow_web_search": payload.allow_web_search,
+            "user_id": user["id"],
         }}
         new_messages = restore_messages(stream_db, conversation["id"])
         new_messages.append(HumanMessage(content=payload.question))
@@ -658,24 +687,29 @@ def _upload_files(files: list[UploadFile], user: dict, db) -> dict:
             continue
         try:
             chunks = extract_upload(filename, raw)
-            storage_name = f"{user['id']}_{filename}"
-            target = DOCS_DIR / storage_name
-            with UPLOAD_LOCK:
-                target.write_bytes(raw)
-                store = app.state.vectorstore
-                if store is None:
-                    store = FAISS.from_documents(chunks, get_embeddings())
-                else:
-                    store.add_documents(chunks)
-                store.save_local(str(INDEX_DIR))
-                app.state.vectorstore = store
-                app.state.graph = build_graph(store)
-            cursor = db.execute(
-                "INSERT INTO documents(user_id,filename,chunk_count,created_at) VALUES(?,?,?,?)",
-                (user["id"], filename, len(chunks), database.utcnow()),
-            )
-            db.commit()
-            uploaded.append({"id": cursor.lastrowid, "filename": filename, "chunk_count": len(chunks), "created_at": database.utcnow()})
+            if database.DATABASE_URL:
+                hosted_chunks = [(chunk.page_content, chunk.metadata.get("page")) for chunk in chunks]
+                uploaded.append(database.insert_document(db, user["id"], filename, hosted_chunks))
+            else:
+                from langchain_community.vectorstores import FAISS
+                storage_name = f"{user['id']}_{filename}"
+                target = DOCS_DIR / storage_name
+                with UPLOAD_LOCK:
+                    target.write_bytes(raw)
+                    store = app.state.vectorstore
+                    if store is None:
+                        store = FAISS.from_documents(chunks, get_embeddings())
+                    else:
+                        store.add_documents(chunks)
+                    store.save_local(str(INDEX_DIR))
+                    app.state.vectorstore = store
+                    app.state.graph = build_graph(store)
+                cursor = db.execute(
+                    "INSERT INTO documents(user_id,filename,chunk_count,created_at) VALUES(?,?,?,?) RETURNING id",
+                    (user["id"], filename, len(chunks), database.utcnow()),
+                ).fetchone()
+                db.commit()
+                uploaded.append({"id": cursor["id"], "filename": filename, "chunk_count": len(chunks), "created_at": database.utcnow()})
             total_bytes += len(raw)
         except Exception as exc:
             logger.exception("Could not ingest uploaded file %s", filename)
@@ -695,3 +729,10 @@ def list_documents(user: CurrentUser, db: Db):
         "SELECT id,filename,chunk_count,created_at FROM documents WHERE user_id=? ORDER BY created_at DESC",
         (user["id"],),
     ).fetchall()]
+
+
+# Serve the vanilla frontend from the same Vercel deployment and origin.
+# Keep this catch-all mount after every API route.
+FRONTEND_DIR = BASE_DIR.parent / "frontend"
+if FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

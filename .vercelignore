@@ -1,0 +1,6 @@
+.git
+env/
+backend/.env
+backend/data/
+backend/docs/
+backend/faiss_index/

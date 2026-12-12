@@ -146,7 +146,7 @@ def _issue_pair(db, user_id: int, family_id: str | None = None) -> dict:
     })
     db.execute(
         "INSERT INTO refresh_tokens(jti,user_id,family_id,expires_at,revoked,created_at) VALUES(?,?,?,?,0,?)",
-        (refresh_id, user_id, family_id, expires.isoformat(), utcnow()),
+        (refresh_id, user_id, family_id, expires, utcnow()),
     )
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer",
             "expires_in": ACCESS_MINUTES * 60}
@@ -189,17 +189,17 @@ def signup(payload: SignupRequest, db: Db):
         ).fetchone()
         if duplicate:
             raise HTTPException(409, "An account with that username or email already exists")
-        cursor = db.execute(
-            "INSERT INTO users(username,email,hashed_password,created_at) VALUES(?,?,?,?)",
+        inserted = db.execute(
+            "INSERT INTO users(username,email,hashed_password,created_at) VALUES(?,?,?,?) RETURNING id",
             (payload.username, payload.email.lower(), hash_password(payload.password), now),
-        )
+        ).fetchone()
         db.commit()
     except Exception as exc:
         db.rollback()
         if "UNIQUE" in str(exc).upper():
             raise HTTPException(409, "An account with that username or email already exists") from None
         raise
-    row = db.execute("SELECT id,username,email,created_at FROM users WHERE id=?", (cursor.lastrowid,)).fetchone()
+    row = db.execute("SELECT id,username,email,created_at FROM users WHERE id=?", (inserted["id"],)).fetchone()
     return dict(row)
 
 
@@ -217,7 +217,9 @@ def login(payload: LoginRequest, db: Db):
 def refresh(payload: RefreshRequest, db: Db):
     claims = decode_token(payload.refresh_token, "refresh")
     db.execute("BEGIN IMMEDIATE")
-    token = db.execute("SELECT * FROM refresh_tokens WHERE jti=?", (claims.get("jti"),)).fetchone()
+    lock_clause = " FOR UPDATE" if getattr(db, "is_postgres", False) else ""
+    token = db.execute("SELECT * FROM refresh_tokens WHERE jti=?" + lock_clause,
+                       (claims.get("jti"),)).fetchone()
     if token is None:
         db.rollback()
         raise HTTPException(401, "Invalid refresh token")
@@ -225,7 +227,7 @@ def refresh(payload: RefreshRequest, db: Db):
         db.execute("UPDATE refresh_tokens SET revoked=1 WHERE family_id=?", (token["family_id"],))
         db.commit()
         raise HTTPException(401, "Refresh token reuse detected. Please sign in again.")
-    expiry = datetime.fromisoformat(token["expires_at"])
+    expiry = token["expires_at"] if isinstance(token["expires_at"], datetime) else datetime.fromisoformat(token["expires_at"])
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=timezone.utc)
     if expiry < datetime.now(timezone.utc):
@@ -264,7 +266,7 @@ def forgot_password(payload: dict, db: Db):
         db.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (user["id"],))
         db.execute(
             "INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,used) VALUES(?,?,?,0)",
-            (user["id"], token_hash, (datetime.now(timezone.utc) + timedelta(minutes=RESET_MINUTES)).isoformat()),
+            (user["id"], token_hash, datetime.now(timezone.utc) + timedelta(minutes=RESET_MINUTES)),
         )
         db.commit()
         logger.info("Password reset link for %s: %s/index.html?reset_token=%s", user["email"], FRONTEND_URL, reset_token)
@@ -282,7 +284,7 @@ def reset_password(payload: ResetRequest, db: Db):
     ).fetchone()
     if row is None:
         raise HTTPException(400, "Reset link is invalid or has expired")
-    expiry = datetime.fromisoformat(row["expires_at"])
+    expiry = row["expires_at"] if isinstance(row["expires_at"], datetime) else datetime.fromisoformat(row["expires_at"])
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=timezone.utc)
     if expiry < datetime.now(timezone.utc):

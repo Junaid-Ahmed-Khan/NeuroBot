@@ -1,0 +1,4 @@
+-r requirements.txt
+faiss-cpu>=1.8
+sentence-transformers>=3.0
+langchain-huggingface>=0.1

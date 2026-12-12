@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroBot – Sign in</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- Uncomment if the API is not on http://localhost:8000 -->
+  <!-- <script>window.API_BASE = "https://api.example.com";</script> -->
+</head>
+<body class="auth-page">
+  <main class="auth-card">
+    <div class="brand">
+      <span>NeuroBot</span>
+    </div>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <!-- LOGIN -->
+    <section id="login-view">
+      <h1>Sign in</h1>
+      <form id="login-form" novalidate>
+        <label>Email
+          <input type="email" name="email" autocomplete="email" required />
+          <small class="error" data-error-for="email"></small>
+        </label>
+        <label>Password
+          <input type="password" name="password" autocomplete="current-password" required />
+          <small class="error" data-error-for="password"></small>
+        </label>
+        <p class="form-message" role="alert"></p>
+        <button type="submit" class="btn primary block">Sign in</button>
+      </form>
+      <p class="switch"><a href="#" data-view="forgot">Forgot password?</a></p>
+      <p class="switch">New here? <a href="#" data-view="signup">Create an account</a></p>
+    </section>
+
+    <!-- SIGNUP -->
+    <section id="signup-view" hidden>
+      <h1>Create account</h1>
+      <form id="signup-form" novalidate>
+        <label>Username
+          <input type="text" name="username" autocomplete="username" required />
+          <small class="error" data-error-for="username"></small>
+        </label>
+        <label>Email
+          <input type="email" name="email" autocomplete="email" required />
+          <small class="error" data-error-for="email"></small>
+        </label>
+        <label>Password
+          <input type="password" name="password" autocomplete="new-password" required />
+          <small class="hint">At least 8 characters, with a letter and a number.</small>
+          <small class="error" data-error-for="password"></small>
+        </label>
+        <label>Confirm password
+          <input type="password" name="confirm_password" autocomplete="new-password" required />
+          <small class="error" data-error-for="confirm_password"></small>
+        </label>
+        <p class="form-message" role="alert"></p>
+        <button type="submit" class="btn primary block">Sign up</button>
+      </form>
+      <p class="switch">Already registered? <a href="#" data-view="login">Sign in</a></p>
+    </section>
+
+    <!-- FORGOT -->
+    <section id="forgot-view" hidden>
+      <h1>Reset your password</h1>
+      <form id="forgot-form" novalidate>
+        <label>Email
+          <input type="email" name="email" autocomplete="email" required />
+          <small class="error" data-error-for="email"></small>
+        </label>
+        <p class="form-message" role="alert"></p>
+        <button type="submit" class="btn primary block">Send reset link</button>
+      </form>
+      <p id="dev-reset" class="switch" hidden></p>
+      <p class="switch"><a href="#" data-view="login">Back to sign in</a></p>
+    </section>
+
+    <!-- RESET -->
+    <section id="reset-view" hidden>
+      <h1>Choose a new password</h1>
+      <form id="reset-form" novalidate>
+        <input type="hidden" name="token" />
+        <label>New password
+          <input type="password" name="new_password" autocomplete="new-password" required />
+          <small class="error" data-error-for="new_password"></small>
+        </label>
+        <label>Confirm new password
+          <input type="password" name="confirm_password" autocomplete="new-password" required />
+          <small class="error" data-error-for="confirm_password"></small>
+        </label>
+        <p class="form-message" role="alert"></p>
+        <button type="submit" class="btn primary block">Update password</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="js/api.js"></script>
+  <script src="js/auth.js"></script>
+</body>
+</html>

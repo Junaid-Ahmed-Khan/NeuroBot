@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroBot</title>
+  <link rel="stylesheet" href="css/style.css?v=streaming-1" />
+</head>
+<body class="chat-page">
+
+  <!-- Welcome screen shown after login -->
+  <section id="welcome" class="welcome">
+    <div class="welcome-card">
+      <div id="welcome-bot" class="robot-avatar robot-welcome" aria-hidden="true"></div>
+      <div class="eyebrow"><span class="status-dot"></span> YOUR AI KNOWLEDGE COMPANION</div>
+      <h1>Welcome<span id="welcome-name"></span></h1>
+      <p>Ask a question, explore an idea, or bring your own documents. Let’s make something clear.</p>
+      <button id="get-started" class="btn primary large">Get Started</button>
+    </div>
+  </section>
+
+  <div id="app" class="app" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="logo">
+        <span>NeuroBot</span>
+        <button id="sidebar-toggle" class="icon-btn sidebar-toggle" type="button" aria-label="Close sidebar" aria-expanded="true">×</button>
+      </div>
+
+      <button id="new-chat" class="btn sidebar-btn">+ New chat</button>
+
+      <div class="sidebar-title">Conversations</div>
+      <ul id="conversation-list" class="conversation-list"></ul>
+
+      <button id="upload-btn" class="btn sidebar-btn outline upload-documents">
+        <svg class="upload-documents-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <path d="M14 2v6h6M12 18v-6m0 0-3 3m3-3 3 3" />
+        </svg>
+        <span>Upload Documents</span>
+      </button>
+
+      <div class="user-box">
+        <div class="user-identity">
+          <span id="user-avatar" class="user-avatar" aria-hidden="true">NB</span>
+          <span id="username" class="username">…</span>
+        </div>
+        <button id="signout" class="btn small ghost">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="chat">
+      <header class="chat-header">
+        <button id="menu-btn" class="icon-btn" type="button" aria-label="Open sidebar" aria-expanded="false">☰</button>
+        <h2 id="chat-title">New chat</h2>
+      </header>
+
+      <div id="messages" class="messages" aria-live="polite"></div>
+
+      <form id="chat-form" class="composer">
+        <textarea id="chat-input" rows="1" placeholder="Ask a question…" maxlength="4000"></textarea>
+        <button type="submit" id="send-btn" class="btn primary">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <!-- Upload modal -->
+  <div id="upload-modal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Upload documents</h3>
+        <button id="upload-close" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <p class="hint">PDF, DOCX, TXT or MD. Max 10 MB each. Your files are private to your account.</p>
+      <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt,.md" />
+      <button id="upload-submit" class="btn primary">Upload &amp; index</button>
+      <p id="upload-status" class="form-message"></p>
+      <h4>Your documents</h4>
+      <ul id="document-list" class="document-list"></ul>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+  <script src="js/bot3d.js" defer></script>
+  <script src="js/api.js?v=streaming-1" defer></script>
+  <script src="js/chat.js?v=streaming-1" defer></script>
+</body>
+</html>

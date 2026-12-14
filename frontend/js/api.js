@@ -1,6 +1,6 @@
 /* Thin API client with automatic access-token refresh (single-flight). */
 (() => {
-  const API_BASE = window.API_BASE || (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1" ? "http://localhost:8000" : "");
+  const API_BASE = window.API_BASE || (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1" ? "http://localhost:8000" : "https://neuro-bot-lyart.vercel.app");
   const ACCESS_KEY = "rag_access_token";
   const REFRESH_KEY = "rag_refresh_token";
 

@@ -600,7 +600,13 @@ async def askbot_stream(payload: ChatRequest, user: CurrentUser):
                 answer = "I couldn't produce an answer. Please try asking again."
                 source = "none"
 
-            database.save_exchange(stream_db, conversation["id"], answer, source, citations)
+            database.save_assistant_message(
+            stream_db,
+            conversation["id"],
+            answer,
+            source,
+            citations,
+        )
             refreshed = database.get_conversation(stream_db, conversation["id"], user["id"])
             yield json.dumps({
                 "type": "done",

@@ -456,8 +456,11 @@ class UploadFailure(BaseModel):
 
 
 def _is_current_fact(question: str) -> bool:
-    return bool(re.search(r"\b(current|currently|latest|recent|today|right now|now|president|prime minister)\b", question, re.I))
-
+    return bool(re.search(
+        r"\b(current|currently|latest|recent|today|right now|president|prime minister)\b",
+        question,
+        re.I,
+    ))
 
 def _run_chat(payload: ChatRequest, user: dict, db) -> dict:
     conversation = None

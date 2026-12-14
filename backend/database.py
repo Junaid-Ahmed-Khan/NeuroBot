@@ -238,6 +238,59 @@ def load_chat_messages(db: sqlite3.Connection, conversation_id: int, limit: int 
     return [dict(row) for row in reversed(rows)]
 
 
+def save_user_message(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    question: str,
+) -> None:
+    """Save the user's question before starting AI generation."""
+    now = utcnow()
+
+    db.execute(
+        "INSERT INTO messages(conversation_id,role,content,source,citations_json,created_at) "
+        "VALUES(?,?,?,?,?,?)",
+        (conversation_id, "user", question, None, None, now),
+    )
+
+    db.execute(
+        "UPDATE conversations SET updated_at=? WHERE id=?",
+        (now, conversation_id),
+    )
+
+    db.commit()
+
+
+def save_assistant_message(
+    db: sqlite3.Connection,
+    conversation_id: int,
+    answer: str,
+    source: str,
+    citations: list[dict],
+) -> None:
+    """Save the assistant's response after successful generation."""
+    now = utcnow()
+
+    db.execute(
+        "INSERT INTO messages(conversation_id,role,content,source,citations_json,created_at) "
+        "VALUES(?,?,?,?,?,?)",
+        (
+            conversation_id,
+            "assistant",
+            answer,
+            source,
+            json.dumps(citations) if citations else None,
+            now,
+        ),
+    )
+
+    db.execute(
+        "UPDATE conversations SET updated_at=? WHERE id=?",
+        (now, conversation_id),
+    )
+
+    db.commit()
+
+
 def save_exchange(
     db: sqlite3.Connection,
     conversation_id: int,

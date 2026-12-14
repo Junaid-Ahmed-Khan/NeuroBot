@@ -541,6 +541,12 @@ async def askbot_stream(payload: ChatRequest, user: CurrentUser):
             "user_id": user["id"],
         }}
         new_messages = restore_messages(stream_db, conversation["id"])
+        # Save the user's question immediately.
+        database.save_user_message(
+        stream_db,
+        conversation["id"],
+        payload.question,
+    )
         new_messages.append(HumanMessage(content=payload.question))
     except Exception:
         stream_db.close()
@@ -594,7 +600,7 @@ async def askbot_stream(payload: ChatRequest, user: CurrentUser):
                 answer = "I couldn't produce an answer. Please try asking again."
                 source = "none"
 
-            database.save_exchange(stream_db, conversation["id"], payload.question, answer, source, citations)
+            database.save_exchange(stream_db, conversation["id"], answer, source, citations)
             refreshed = database.get_conversation(stream_db, conversation["id"], user["id"])
             yield json.dumps({
                 "type": "done",

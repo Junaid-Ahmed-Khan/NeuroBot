@@ -1,0 +1,17 @@
+
+{
+  "rewrites": [
+    {
+      "source": "/auth/:path*",
+      "destination": "https://neuro-bot-lyart.vercel.app/auth/:path*"
+    },
+    {
+      "source": "/conversations/:path*",
+      "destination": "https://neuro-bot-lyart.vercel.app/conversations/:path*"
+    },
+    {
+      "source": "/askbot/:path*",
+      "destination": "https://neuro-bot-lyart.vercel.app/askbot/:path*"
+    }
+  ]
+}

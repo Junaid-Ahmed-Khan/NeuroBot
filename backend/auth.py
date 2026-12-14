@@ -145,7 +145,7 @@ def _issue_pair(db, user_id: int, family_id: str | None = None) -> dict:
         "fid": family_id, "iat": now, "exp": expires,
     })
     db.execute(
-        "INSERT INTO refresh_tokens(jti,user_id,family_id,expires_at,revoked,created_at) VALUES(?,?,?,?,0,?)",
+        "INSERT INTO refresh_tokens(jti,user_id,family_id,expires_at,revoked,created_at) VALUES(?,?,?,?,FALSE,?)",
         (refresh_id, user_id, family_id, expires, utcnow()),
     )
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer",
@@ -263,9 +263,9 @@ def forgot_password(payload: dict, db: Db):
     if user:
         reset_token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(reset_token.encode()).hexdigest()
-        db.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0", (user["id"],))
+        db.execute("UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=FALSE", (user["id"],))
         db.execute(
-            "INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,used) VALUES(?,?,?,0)",
+            "INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,used) VALUES(?,?,?,FALSE)",
             (user["id"], token_hash, datetime.now(timezone.utc) + timedelta(minutes=RESET_MINUTES)),
         )
         db.commit()
@@ -280,7 +280,7 @@ def forgot_password(payload: dict, db: Db):
 def reset_password(payload: ResetRequest, db: Db):
     token_hash = hashlib.sha256(payload.token.encode()).hexdigest()
     row = db.execute(
-        "SELECT * FROM password_reset_tokens WHERE token_hash=? AND used=0", (token_hash,)
+        "SELECT * FROM password_reset_tokens WHERE token_hash=? AND used=FALSE", (token_hash,)
     ).fetchone()
     if row is None:
         raise HTTPException(400, "Reset link is invalid or has expired")
@@ -290,7 +290,7 @@ def reset_password(payload: ResetRequest, db: Db):
     if expiry < datetime.now(timezone.utc):
         raise HTTPException(400, "Reset link is invalid or has expired")
     db.execute("UPDATE users SET hashed_password=? WHERE id=?", (hash_password(payload.new_password), row["user_id"]))
-    db.execute("UPDATE password_reset_tokens SET used=1 WHERE id=?", (row["id"],))
+    db.execute("UPDATE password_reset_tokens SET used=TRUE WHERE id=?", (row["id"],))
     db.execute("UPDATE refresh_tokens SET revoked=1 WHERE user_id=?", (row["user_id"],))
     db.commit()
     return {"message": "Password updated. You can now sign in."}

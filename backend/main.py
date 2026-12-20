@@ -1,6 +1,7 @@
 """NeuroBot's FastAPI + LangGraph backend."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -525,74 +526,103 @@ def askbot(payload: ChatRequest, user: CurrentUser, db: Db):
     return _run_chat(payload, user, db)
 
 
+def _is_transient_generation_error(exc: Exception) -> bool:
+    """Recognize temporary provider or transport failures, including wrapped errors."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, (httpx.TransportError, TimeoutError, ConnectionError)):
+            return True
+        status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+        if isinstance(status_code, int) and status_code in {429, 500, 502, 503, 504}:
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 @app.post("/askbot/stream")
 async def askbot_stream(payload: ChatRequest, user: CurrentUser):
-    # The auth dependency uses its own worker-thread connection. This async route
-    # needs a separate connection because it reads/writes SQLite on the event loop.
-    stream_db = database.connect()
+    # Release the connection before waiting on the model or streaming to the client.
+    db = database.connect()
     try:
         if payload.conversation_id is not None:
-            conversation = database.get_conversation(stream_db, payload.conversation_id, user["id"])
+            conversation = database.get_conversation(db, payload.conversation_id, user["id"])
             if conversation is None:
                 raise HTTPException(404, "Conversation not found")
         else:
-            conversation = database.create_conversation(stream_db, user["id"], payload.question)
+            conversation = database.create_conversation(db, user["id"], payload.question)
 
-        config = {"configurable": {
-            "thread_id": f"{user['id']}:{conversation['id']}:{uuid.uuid4().hex}",
-            "allow_web_search": payload.allow_web_search,
-            "user_id": user["id"],
-        }}
-        new_messages = restore_messages(stream_db, conversation["id"])
-        # Save the user's question immediately.
-        database.save_user_message(
-        stream_db,
-        conversation["id"],
-        payload.question,
-    )
+        new_messages = restore_messages(db, conversation["id"])
+        database.save_user_message(db, conversation["id"], payload.question)
         new_messages.append(HumanMessage(content=payload.question))
-    except Exception:
-        stream_db.close()
-        raise
+    finally:
+        db.close()
+
+    config = {"configurable": {
+        "thread_id": f"{user['id']}:{conversation['id']}:{uuid.uuid4().hex}",
+        "allow_web_search": payload.allow_web_search,
+        "user_id": user["id"],
+    }}
+
+    def save_answer(answer, source, citations):
+        connection = database.connect()
+        try:
+            database.save_assistant_message(connection, conversation["id"], answer, source, citations)
+        finally:
+            connection.close()
 
     async def stream():
-        wikipedia_verified = False
-        answer_parts: list[str] = []
-        tool_results: list[ToolMessage] = []
+        visible_parts: list[str] = []
+        save_attempted = False
         try:
-            async for event in app.state.streaming_graph.astream_events(
-                {"messages": new_messages}, config, version="v2"
-            ):
-                if event.get("event") == "on_tool_end" and event.get("name") == "search_wikipedia":
-                    output = event.get("data", {}).get("output", "")
-                    if isinstance(output, ToolMessage):
-                        output = _content_text(output.content)
-                    elif hasattr(output, "content"):
-                        output = _content_text(output.content)
-                    try:
-                        wikipedia_verified = bool(json.loads(output).get("citations"))
-                    except (ValueError, TypeError):
-                        wikipedia_verified = False
+            # The client needs the ID even if generation never completes.
+            yield json.dumps({"type": "start", "conversation_id": conversation["id"],
+                              "conversation_title": conversation["title"]}) + "\n"
+            for attempt in range(2):
+                wikipedia_verified = False
+                answer_parts: list[str] = []
+                tool_results: list[ToolMessage] = []
+                try:
+                    async for event in app.state.streaming_graph.astream_events(
+                        {"messages": new_messages}, config, version="v2"
+                    ):
+                        if event.get("event") == "on_tool_end":
+                            output = event.get("data", {}).get("output", "")
+                            if isinstance(output, ToolMessage):
+                                tool_results.append(output)
+                                content = _content_text(output.content)
+                            elif isinstance(output, str):
+                                tool_results.append(ToolMessage(content=output, tool_call_id=uuid.uuid4().hex))
+                                content = output
+                            else:
+                                content = ""
+                            if event.get("name") == "search_wikipedia":
+                                try:
+                                    wikipedia_verified = bool(json.loads(content).get("citations"))
+                                except (ValueError, TypeError, AttributeError):
+                                    wikipedia_verified = False
 
-                if event.get("event") == "on_tool_end":
-                    output = event.get("data", {}).get("output", "")
-                    if isinstance(output, ToolMessage):
-                        tool_results.append(output)
-                    elif isinstance(output, str):
-                        tool_results.append(ToolMessage(content=output, tool_call_id=uuid.uuid4().hex))
-
-                if event.get("event") != "on_chat_model_stream":
-                    continue
-                if event.get("metadata", {}).get("langgraph_node") != "chat":
-                    continue
-                chunk = event.get("data", {}).get("chunk")
-                token = _content_text(getattr(chunk, "content", ""))
-                if not token:
-                    continue
-                answer_parts.append(token)
-                if _is_current_fact(payload.question) and not wikipedia_verified:
-                    continue
-                yield json.dumps({"type": "token", "content": token}, ensure_ascii=False) + "\n"
+                        if event.get("event") != "on_chat_model_stream":
+                            continue
+                        if event.get("metadata", {}).get("langgraph_node") != "chat":
+                            continue
+                        chunk = event.get("data", {}).get("chunk")
+                        token = _content_text(getattr(chunk, "content", ""))
+                        if not token:
+                            continue
+                        answer_parts.append(token)
+                        if _is_current_fact(payload.question) and not wikipedia_verified:
+                            continue
+                        visible_parts.append(token)
+                        yield json.dumps({"type": "token", "content": token}, ensure_ascii=False) + "\n"
+                    break
+                except Exception as exc:
+                    # Replaying after visible output would duplicate text.
+                    if attempt == 0 and not visible_parts and _is_transient_generation_error(exc):
+                        logger.warning("Temporary generation failure before output; retrying", exc_info=True)
+                        await asyncio.sleep(0.75)
+                        continue
+                    raise
 
             answer = "".join(answer_parts)
             source, citations, wiki_used = _tool_metadata(tool_results, payload.question)
@@ -603,36 +633,32 @@ async def askbot_stream(payload: ChatRequest, user: CurrentUser):
                 answer = "I couldn't produce an answer. Please try asking again."
                 source = "none"
 
-            database.save_assistant_message(
-            stream_db,
-            conversation["id"],
-            answer,
-            source,
-            citations,
-        )
-            refreshed = database.get_conversation(stream_db, conversation["id"], user["id"])
-            yield json.dumps({
-                "type": "done",
-                "conversation_id": conversation["id"],
-                "conversation_title": refreshed["title"],
-                "answer": answer,
-                "source": source,
-                "citations": citations,
-            }, ensure_ascii=False) + "\n"
+            save_attempted = True
+            save_answer(answer, source, citations)
+            yield json.dumps({"type": "done", "conversation_id": conversation["id"],
+                              "conversation_title": conversation["title"], "answer": answer,
+                              "source": source, "citations": citations}, ensure_ascii=False) + "\n"
         except Exception:
             logger.exception("Streaming LangGraph request failed")
-            yield json.dumps({
-                "type": "error",
-                "detail": "The assistant is temporarily unavailable. Please try again.",
-            }, ensure_ascii=False) + "\n"
+            if visible_parts and not save_attempted:
+                save_attempted = True
+                try:
+                    save_answer("".join(visible_parts), "interrupted", [])
+                except Exception:
+                    logger.exception("Could not save interrupted response")
+            yield json.dumps({"type": "error", "detail":
+                              "The assistant is temporarily unavailable. Please try again."},
+                             ensure_ascii=False) + "\n"
         finally:
-            stream_db.close()
+            # A client disconnect can close the generator without an Exception.
+            if visible_parts and not save_attempted:
+                try:
+                    save_answer("".join(visible_parts), "interrupted", [])
+                except Exception:
+                    logger.exception("Could not save disconnected response")
 
-    return StreamingResponse(
-        stream(),
-        media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return StreamingResponse(stream(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/askMegabot")

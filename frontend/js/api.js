@@ -91,7 +91,7 @@
     return data;
   }
 
-  async function streamRequest(path, body, onToken) {
+  async function streamRequest(path, body, onToken, onStart) {
     const options = { method: "POST", body };
     let res = await rawRequest(path, options);
     if (res.status === 401) {
@@ -119,7 +119,8 @@
       let event;
       try { event = JSON.parse(line); }
       catch { throw new ApiError("The server sent an invalid stream response.", res.status); }
-      if (event.type === "token") onToken?.(event.content || "");
+      if (event.type === "start") onStart?.(event);
+      else if (event.type === "token") onToken?.(event.content || "");
       else if (event.type === "done") completed = event;
       else if (event.type === "error") throw new ApiError(event.detail || "The assistant stream failed.", 502);
     };
@@ -164,8 +165,8 @@
 
     askBot: (question, conversationId) =>
       request("/askbot", { method: "POST", body: { question, conversation_id: conversationId } }),
-    askBotStream: (question, conversationId, onToken) =>
-      streamRequest("/askbot/stream", { question, conversation_id: conversationId }, onToken),
+    askBotStream: (question, conversationId, onToken, onStart) =>
+      streamRequest("/askbot/stream", { question, conversation_id: conversationId }, onToken, onStart),
     listConversations: () => request("/conversations"),
     getMessages: (id) => request(`/conversations/${id}/messages`),
     deleteConversation: (id) => request(`/conversations/${id}`, { method: "DELETE" }),

@@ -211,7 +211,12 @@
     if (role === "user") body.textContent = content;
     else body.innerHTML = renderMarkdown(content);
     wrap.append(label, body);
-    if (role === "bot" && meta.source) wrap.append(buildSourceFooter(meta.source, meta.citations || []));
+    if (role === "bot" && meta.source === "interrupted") {
+      const status = document.createElement("p");
+      status.className = "muted";
+      status.textContent = "Response interrupted.";
+      wrap.append(status);
+    } else if (role === "bot" && meta.source) wrap.append(buildSourceFooter(meta.source, meta.citations || []));
     el.messages.append(wrap);
     scrollToBottom();
     return wrap;
@@ -366,6 +371,9 @@
         streamedText += token;
         streamedMessage.body.textContent = streamedText;
         scrollToBottom();
+      }, (start) => {
+        state.conversationId = start.conversation_id;
+        el.title.textContent = start.conversation_title;
       });
       typing.remove();
       if (!streamedMessage) streamedMessage = createStreamingMessage();
@@ -375,7 +383,7 @@
       scrollToBottom();
       state.conversationId = res.conversation_id;
       el.title.textContent = res.conversation_title;
-      await loadConversations();
+      await loadConversations().catch((err) => toast(err.message));
     } catch (err) {
       typing.remove();
       if (streamedMessage) {
@@ -386,6 +394,7 @@
       } else {
         appendMessage("bot", `Sorry, something went wrong: ${err.message}`);
       }
+      await loadConversations().catch(() => {});
     } finally {
       state.sending = false;
       setComposerDisabled(false);

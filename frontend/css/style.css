@@ -16,12 +16,13 @@
   color-scheme: dark;
 }
 
-.favicon-icon {
+.logo {
   width: 96px;
   height: 96px;
   border-radius: 50%;
   object-fit: cover;
 }
+
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }

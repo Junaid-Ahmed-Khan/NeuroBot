@@ -5,3 +5,5 @@ env
 backend/data/
 backend/docs/
 backend/faiss_index/
+.vercel
+.env*
